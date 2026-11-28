@@ -112,6 +112,7 @@ export const ORDER_ALL_FIELDS = [
   "shipping_lines",
   "line_items",
   "payment_method_title",
+  "fk_attribution",
 ].join(",");
 
 // Campos usados só por /payments/summary — meta_data é pesado (~1,3KB/pedido
