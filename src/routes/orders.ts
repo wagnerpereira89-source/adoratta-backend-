@@ -79,11 +79,15 @@ orders.get("/all", async (c) => {
     30,
     async () => {
       const perPage = 100;
-      const maxPages = 10;
       const all: any[] = [];
+      let page = 1;
 
-      for (let page = 1; page <= maxPages; page++) {
-        const { data, headers } = await wcGet<any[]>("/orders", {
+      // Sem cap de páginas: um mês com mais de 1000 pedidos (10 páginas de
+      // 100) perdia os pedidos excedentes silenciosamente. Pagina enquanto o
+      // Woo devolver lotes completos de 100 — um lote menor é sempre a
+      // última página.
+      while (true) {
+        const { data } = await wcGet<any[]>("/orders", {
           after,
           before,
           page,
@@ -92,8 +96,8 @@ orders.get("/all", async (c) => {
         });
         all.push(...data);
 
-        const totalPages = Number(headers.get("x-wp-totalpages") ?? "1");
-        if (page >= totalPages) break;
+        if (data.length < perPage) break;
+        page++;
       }
 
       return all.filter((order) => isSaleStatus(order.status));
