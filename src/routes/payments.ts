@@ -42,26 +42,42 @@ const ORDER_METHOD_TTL = 60 * 60 * 24 * 90; // 90 dias — a forma de pagamento 
 // com um campo que só pagamentos precisa).
 async function getOrdersForPeriod(after: string | undefined, before: string | undefined): Promise<OrderForPayment[]> {
   const perPage = 100;
-  const maxPages = 10;
-  const orders: OrderForPayment[] = [];
+  const start = Date.now();
 
-  for (let page = 1; page <= maxPages; page++) {
-    const { data, headers } = await wcGet<OrderForPayment[]>("/orders", {
-      after,
-      before,
-      page,
-      per_page: perPage,
-      _fields: ORDER_PAYMENT_FIELDS,
-    });
-    for (const order of data) {
-      if (isSaleStatus(order.status)) orders.push(order);
-    }
+  // Mesma otimização do GET /orders/all: a 1ª página já devolve
+  // X-WP-TotalPages, então as páginas 2..N disparam todas de uma vez em
+  // paralelo em vez de uma de cada vez. Promise.all propaga o erro da
+  // primeira página que falhar e aborta a request inteira, em vez de
+  // classificar pagamento com pedidos faltando sem avisar.
+  const first = await wcGet<OrderForPayment[]>("/orders", {
+    after,
+    before,
+    page: 1,
+    per_page: perPage,
+    _fields: ORDER_PAYMENT_FIELDS,
+  });
 
-    const totalPages = Number(headers.get("x-wp-totalpages") ?? "1");
-    if (page >= totalPages) break;
+  const totalPages = Number(first.headers.get("x-wp-totalpages") ?? "1");
+  let all = first.data;
+
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) =>
+        wcGet<OrderForPayment[]>("/orders", {
+          after,
+          before,
+          page: i + 2,
+          per_page: perPage,
+          _fields: ORDER_PAYMENT_FIELDS,
+        }),
+      ),
+    );
+    all = [first, ...rest].flatMap((r) => r.data);
   }
 
-  return orders;
+  console.log(`[payments] ${totalPages} página(s), ${all.length} pedido(s) em ${Date.now() - start}ms`);
+
+  return all.filter((order) => isSaleStatus(order.status));
 }
 
 // Fallback: só chamado quando classifyPaymentMethodFromMeta não reconhece o
